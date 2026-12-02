@@ -19,9 +19,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", required=True, help="New repository name")
     p.add_argument("--description", default="Published with ARA 700", help="GitHub repository description")
     p.add_argument("--private", action="store_true", help="Create a private repository")
-    p.add_argument("--dry-run", action="store_true", help="Run local preflight without GitHub or Git changes")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true", help="Run local preflight without GitHub or Git changes")
+    mode.add_argument("--publish", action="store_true", help="Create the remote repository, initial commit, and push main")
     p.add_argument("--verbose", action="store_true", help="Include additional structured progress events")
-    p.add_argument("--confirm-existing", action="store_true", help="Reserved; existing repositories remain protected")
     return p
 
 
@@ -39,9 +40,11 @@ def run(args: argparse.Namespace) -> int:
             event(logger, "dry_run_completed", github_changes=False, git_changes=False)
             print("DRY RUN OK — validation passed; GitHub and Git were not modified.")
             return 0
+        if not args.publish:
+            raise PublishError("Choose --dry-run or --publish explicitly.")
         url = publish(root, args.repo, args.description, args.private,
                       os.environ.get("GITHUB_USERNAME", ""), os.environ.get("GITHUB_TOKEN", ""),
-                      logger, args.confirm_existing)
+                      logger)
         print(f"Published: {url}")
         return 0
     except (PublishError, SecurityError) as exc:

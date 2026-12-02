@@ -38,8 +38,10 @@ def _request(method: str, url: str, token: str, payload: dict | None = None) -> 
         raise PublishError("GitHub API request failed; check network connectivity.") from None
 
 
-def _git(root: Path, args: list[str], *, auth_header: str | None = None) -> None:
+def _git(root: Path, args: list[str], *, auth_header: str | None = None,
+         capture: bool = False, stage: str | None = None) -> str:
     env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
     # Keep auth material out of .git/config and process arguments. Git receives it only
     # through a one-process environment config, then the environment is discarded.
     if auth_header:
@@ -50,11 +52,46 @@ def _git(root: Path, args: list[str], *, auth_header: str | None = None) -> None
         err = result.stderr.lower()
         if "nothing to commit" in err:
             raise PublishError("No project files are available to commit.")
-        raise PublishError(f"Git operation failed ({args[0]}). Git output was omitted for safety.")
+        label = stage or args[0]
+        raise PublishError(f"Git {label} failed (exit {result.returncode}). Output was omitted to protect sensitive data.")
+    return result.stdout.strip() if capture else ""
+
+
+def commit_and_push(root: Path, remote_url: str, token: str | None, logger) -> str:
+    """Create the initial commit, push main, and verify the remote ref."""
+    root = root.resolve()
+    if (root / ".git").exists():
+        raise PublishError("Directory is already a Git repository. Refusing to alter existing Git state.")
+    _git(root, ["init", "-b", "main"], stage="repository initialization")
+    _git(root, ["config", "user.name", "ARA 700"])
+    _git(root, ["config", "user.email", "ara700@users.noreply.github.com"])
+    _git(root, ["remote", "add", "origin", remote_url])
+    preflight(root)
+    event(logger, "staging_started")
+    _git(root, ["add", "--all"], stage="staging")
+    _git(root, ["diff", "--cached", "--check"], stage="staged diff validation")
+    event(logger, "commit_started")
+    _git(root, ["commit", "-m", "Initial commit"], stage="initial commit")
+    commit = _git(root, ["rev-parse", "--verify", "HEAD"], capture=True, stage="commit verification")
+    if not commit or len(commit) < 40:
+        raise PublishError("Git did not produce a verifiable initial commit.")
+    event(logger, "initial_commit_created", commit=commit)
+
+    auth = None
+    if token:
+        auth = "AUTHORIZATION: basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    event(logger, "push_started", branch="main")
+    _git(root, ["push", "-u", "origin", "main"], auth_header=auth, stage="push")
+    advertised = _git(root, ["ls-remote", "--heads", "origin", "refs/heads/main"],
+                      auth_header=auth, capture=True, stage="remote push verification")
+    if not any(line.split()[0] == commit for line in advertised.splitlines() if line.split()):
+        raise PublishError("Push command completed, but GitHub did not advertise the expected main commit.")
+    event(logger, "push_completed", branch="main", commit=commit)
+    return commit
 
 
 def publish(root: Path, repo: str, description: str, private: bool, username: str, token: str,
-            logger, confirm_existing: bool = False) -> str:
+            logger) -> str:
     if not username or not token:
         raise PublishError("GITHUB_USERNAME and GITHUB_TOKEN are required for a real publish.")
     safe_username = username.strip()
@@ -71,9 +108,7 @@ def publish(root: Path, repo: str, description: str, private: bool, username: st
 
     status, existing = _request("GET", f"{API}/repos/{safe_username}/{repo}", token)
     if status != 404:
-        if not confirm_existing:
-            raise PublishError("Destination repository already exists. Refusing to modify it without --confirm-existing.")
-        raise PublishError("Existing repositories are intentionally not modified by this release.")
+        raise PublishError("Destination repository already exists. Refusing to modify it.")
     event(logger, "repository_absence_confirmed", repository=f"{safe_username}/{repo}")
     status, created = _request("POST", f"{API}/user/repos", token,
                                {"name": repo, "description": description, "private": private, "auto_init": False})
@@ -81,17 +116,6 @@ def publish(root: Path, repo: str, description: str, private: bool, username: st
         raise PublishError("GitHub repository creation did not return a repository.")
     event(logger, "repository_created", repository=f"{safe_username}/{repo}", visibility="private" if private else "public")
 
-    _git(root, ["init", "-b", "main"])
-    _git(root, ["config", "user.name", "ARA 700"])
-    _git(root, ["config", "user.email", "ara700@users.noreply.github.com"])
-    _git(root, ["remote", "add", "origin", f"https://github.com/{safe_username}/{repo}.git"])
-    # Mandatory last scan immediately before any staging.
-    preflight(root)
-    _git(root, ["add", "--all"])
-    _git(root, ["diff", "--cached", "--check"])
-    _git(root, ["commit", "-m", "Initial commit"])
-    event(logger, "initial_commit_created")
-    auth = "AUTHORIZATION: basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    _git(root, ["push", "-u", "origin", "main"], auth_header=auth)
-    event(logger, "push_completed", repository=f"{safe_username}/{repo}")
+    commit = commit_and_push(root, f"https://github.com/{safe_username}/{repo}.git", token, logger)
+    event(logger, "repository_publish_verified", repository=f"{safe_username}/{repo}", commit=commit)
     return f"https://github.com/{safe_username}/{repo}"

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ara700"
-version = "1.0.0"
+version = "1.1.0"
 description = "Secure, auditable GitHub project publisher with secret scanning and dry-run support."
 readme = "README.md"
 requires-python = ">=3.10"

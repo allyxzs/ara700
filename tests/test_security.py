@@ -1,7 +1,11 @@
 from pathlib import Path
 import unittest
+import subprocess
+import logging
+import io
 
-from ara700.logging import sanitize
+from ara700.github import commit_and_push
+from ara700.logging import sanitize, JsonFormatter
 from ara700.security import SecurityError, preflight, scan_secrets
 
 
@@ -38,6 +42,28 @@ class SecurityTests(unittest.TestCase):
         result = sanitize({"token": "secret-value", "message": "Authorization: Bearer abc123"})
         self.assertEqual(result["token"], "[REDACTED]")
         self.assertNotIn("abc123", result["message"])
+
+    def test_commit_and_push_publish_matching_commit_to_remote(self):
+        project = self.root / "project"
+        project.mkdir()
+        (project / ".gitignore").write_text(".env\n.env.*\n")
+        (project / "README.md").write_text("Local publish integration test\n")
+        bare = self.root / "remote.git"
+        subprocess.run(["git", "init", "--bare", str(bare)], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        logger = logging.getLogger("ara700-test")
+        logger.handlers.clear()
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        handler.setFormatter(JsonFormatter())
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+
+        commit = commit_and_push(project, str(bare), None, logger)
+        remote = subprocess.check_output(["git", "--git-dir", str(bare), "rev-parse", "refs/heads/main"], text=True).strip()
+        self.assertEqual(commit, remote)
+        self.assertIn('"event": "initial_commit_created"', stream.getvalue())
+        self.assertIn('"event": "push_completed"', stream.getvalue())
 
 
 if __name__ == "__main__":

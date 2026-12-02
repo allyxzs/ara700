@@ -2,7 +2,7 @@
   <img src="assets/logo.png" alt="ARA 700" width="720" />
   <h1>Publicação segura de projetos no GitHub</h1>
   <p>Validação local, inspeção de segredos e publicação auditável com credenciais temporárias.</p>
-  <p><strong>Python 3.10+</strong> · <strong>Sem dependências de runtime</strong> · <strong>Dry-run</strong></p>
+  <p><strong>Python 3.10+</strong> · <strong>Commit inicial verificado</strong> · <strong>Push confirmado</strong></p>
 </div>
 
 ---
@@ -61,14 +61,16 @@ Para publicar de verdade, defina as variáveis no ambiente e execute sem `--dry-
 ```bash
 export GITHUB_USERNAME="allyxzs"
 export GITHUB_TOKEN="<seu-token>"
-ara700 --source ./meu-projeto --repo meu-novo-repo --description "Meu projeto" --private
+ara700 --source ./meu-projeto --repo meu-novo-repo --description "Meu projeto" --private --publish
 ```
+
+O modo de execução deve ser declarado explicitamente: `--dry-run` só valida; `--publish` cria o repositório, executa `git init`, prepara os arquivos, cria o commit inicial, envia a branch `main` e confere se o remoto anuncia o mesmo SHA do commit local. O comando só informa sucesso depois dessa verificação.
 
 No PowerShell, use `$env:GITHUB_USERNAME = "allyxzs"` e `$env:GITHUB_TOKEN = "<seu-token>"`. Não salve o token no `.env`, no código, no README ou em argumentos de linha de comando. O arquivo `.env.example` contém somente nomes de variáveis e valores fictícios/vazios.
 
 ### Criar um Fine-grained PAT
 
-No GitHub, abra **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**. Escolha `allyxzs` como proprietário do recurso, defina uma expiração curta compatível com o trabalho e conceda somente as permissões necessárias. Para criar repositórios e publicar conteúdo, o token precisa autorizar a criação de repositório para a conta e escrita de conteúdo; o GitHub pode solicitar também acesso de administração do repositório para o endpoint de criação. Não conceda acesso a todos os repositórios se a interface permitir restringir a seleção. Revogue o token ao terminar.
+No GitHub, abra **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**. Escolha `allyxzs` como proprietário do recurso, defina uma expiração curta compatível com o trabalho e conceda somente as permissões necessárias: **Administration: write** para criar o repositório via API e **Contents: write** para enviar o commit. Restrinja o acesso aos repositórios quando isso for compatível com a criação do destino. Revogue o token ao terminar.
 
 ## Arquitetura
 
@@ -76,7 +78,7 @@ No GitHub, abra **Settings → Developer settings → Personal access tokens →
 |---|---|
 | `ara700.cli` | Orquestra CLI e disponibiliza `run(args)` para integração com agentes. |
 | `ara700.security` | Confere `.gitignore`, bloqueia arquivos de credenciais e varre padrões conhecidos antes do staging. |
-| `ara700.github` | Consulta/cria repositórios pela API e executa Git sem gravar o token no remote ou no `.git/config`. |
+| `ara700.github` | Consulta/cria repositórios pela API, cria o commit inicial, envia `main` e confere o SHA remoto sem gravar o token no remote ou no `.git/config`. |
 | `ara700.logging` | Emite eventos JSON e remove tokens e campos de credenciais das mensagens. |
 
 ## Controles de segurança
@@ -86,6 +88,7 @@ No GitHub, abra **Settings → Developer settings → Personal access tokens →
 - Nova varredura imediatamente antes de `git add`.
 - `.env`, `.env.*`, chaves privadas, tokens GitHub, chaves AWS, URLs com credenciais e strings de conexão bloqueados.
 - Repositório existente, diretório `.git` preexistente e falhas de validação abortam o fluxo.
+- Eventos separados indicam início/conclusão do commit e do push; o SHA remoto é conferido antes do sucesso.
 - Não há suporte a `push --force`, exclusão de repositório ou sobrescrita.
 - `--dry-run` permanece inteiramente local.
 - Logs estruturados não incluem resposta bruta da API, stderr do Git, conteúdo de arquivos ou tokens.
